@@ -1,0 +1,826 @@
+<div class="app">
+  <header class="top"><span class="mark"></span><b>PrimaOps</b><span class="sub">In-house prototype with sample data. Nothing here is live.</span><a class="tophome" id="tophome" href="#help">🏠 Home (staff portal)</a><div class="cerow"><a class="cebadge" id="cebadge" href="#cyber-essentials" title="Checks the estate against the Cyber Essentials Requirements for IT Infrastructure v3.3, the standard used for Cyber Essentials and Cyber Essentials Plus">🛡️ Covers every Cyber Essentials Plus requirement</a></div><div class="gs" id="gs"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M16.5 16.5 21 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><input id="gsq" type="search" autocomplete="off" placeholder="Search INC, REQ, ITM, TSK, assets, people  ( / )" aria-label="Search everything"><div id="gsr" hidden></div></div><span class="ptclock agck" aria-label="Current date and time"></span><button class="holtop" data-act="holopen" hidden title="Holiday, sick leave or not in">🌴 Out of office</button><button class="who" data-act="acct" title="Switch account or sign out">Signed in with Entra ID: Priya Shah (agent)</button></header>
+  <nav class="side" id="nav" aria-label="Modules"></nav>
+  <main id="main"></main>
+</div>
+<div class="scrim" id="scrim" data-act="close"></div>
+<aside class="drawer" id="drawer" aria-label="Details"></aside>
+<div class="modal" id="modal" hidden><form id="mform"></form></div>
+<div class="toast" id="toast" role="status"></div>
+<button class="cbtn" id="cbtn" aria-label="Open the IT assistant" title="Ask the IT assistant"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect x="7" y="10" width="20" height="16" rx="5" fill="#fff"/><circle cx="13" cy="18" r="2.4" fill="#1b5fbf"/><circle cx="21" cy="18" r="2.4" fill="#1b5fbf"/><rect x="13" y="22" width="8" height="1.8" rx=".9" fill="#1b5fbf"/><rect x="16" y="4" width="2" height="6" fill="#fff"/><circle cx="17" cy="4" r="2" fill="#ffd54a"/><rect x="3" y="15" width="3" height="6" rx="1.5" fill="#fff"/><rect x="28" y="15" width="3" height="6" rx="1.5" fill="#fff"/></svg></button>
+<section class="chat" id="chat" hidden aria-label="IT assistant"><header><b>IT assistant</b><span class="small" id="chat-sub">Ask me anything</span><button class="cx" id="chat-new" title="Start again" aria-label="Start a new chat">↺</button><button class="cx" id="chat-x" aria-label="Close">✕</button></header><div class="cmsgs" id="cmsgs" aria-live="polite"></div><form id="cform" autocomplete="off"><input id="cin" placeholder="Type your question" aria-label="Your question"><button class="btn pri" type="submit">Send</button></form></section>
+<div class="lb" id="lb" hidden><img alt=""><p></p></div>
+
+
+<script type="text/plain" id="avt-src">
+<#
+.SYNOPSIS
+    App Version Tracker. Shows the apps installed on this PC, tracks the ones you care about,
+    and tells you when a new stable version comes out, with download links, x86/x64/arm64
+    builds and the silent install command.
+
+.DESCRIPTION
+    Uses the winget catalogue (Microsoft.WinGet.Client module) for installed apps and latest
+    versions, and the public winget-pkgs manifests on GitHub for download links, architecture
+    and silent install switches.
+
+    Run it:            powershell.exe -ExecutionPolicy Bypass -File .\AppVersionTracker.ps1
+    Background check:  powershell.exe -ExecutionPolicy Bypass -File .\AppVersionTracker.ps1 -CheckOnly
+                       (the "Alert me automatically" button sets this up as a scheduled task)
+
+    Data lives in %APPDATA%\AppVersionTracker (watch list, manifest cache, log).
+    Built for Windows PowerShell 5.1 on Windows 10/11 with App Installer (winget).
+
+    Prima Cloud Solutions Ltd
+#>
+[CmdletBinding()]
+param(
+    [switch]$CheckOnly
+)
+
+$ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+$Root      = Join-Path $env:APPDATA 'AppVersionTracker'
+$WatchFile = Join-Path $Root 'watchlist.json'
+$LogFile   = Join-Path $Root 'tracker.log'
+$CacheDir  = Join-Path $Root 'manifests'
+$TaskName  = 'App Version Tracker check'
+New-Item -ItemType Directory -Force -Path $Root, $CacheDir | Out-Null
+
+function Write-Log([string]$Message) {
+    "{0}  {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message | Add-Content -Path $LogFile -Encoding UTF8
+}
+
+# ---------------------------------------------------------------- winget module
+function Initialize-WinGet {
+    if (-not (Get-Module -ListAvailable -Name Microsoft.WinGet.Client)) {
+        Write-Log 'Installing Microsoft.WinGet.Client for the current user'
+        if (-not (Get-PackageProvider -ListAvailable -Name NuGet -ErrorAction SilentlyContinue)) {
+            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force | Out-Null
+        }
+        Install-Module -Name Microsoft.WinGet.Client -Scope CurrentUser -Force -AllowClobber -Repository PSGallery
+    }
+    Import-Module Microsoft.WinGet.Client -ErrorAction Stop
+}
+
+function Get-LatestPackage([string]$Id) {
+    Find-WinGetPackage -Id $Id -MatchOption EqualsCaseInsensitive -Source winget -ErrorAction SilentlyContinue | Select-Object -First 1
+}
+
+# ---------------------------------------------------------------- manifests (download links, switches)
+function Get-ManifestText([string]$Id, [string]$Version) {
+    $safe  = ($Id + '_' + $Version) -replace '[^\w\.\-]', '_'
+    $cache = Join-Path $CacheDir ($safe + '.yaml')
+    if (Test-Path $cache) { return Get-Content -Path $cache -Raw }
+
+    $letter = $Id.Substring(0, 1).ToLower()
+    $folder = ($Id -split '\.') -join '/'
+    $base   = "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/$letter/$folder/$Version"
+    foreach ($file in @("$Id.installer.yaml", "$Id.yaml")) {
+        try {
+            $text = (Invoke-WebRequest -Uri "$base/$file" -UseBasicParsing -TimeoutSec 20).Content
+            if ($text) {
+                Set-Content -Path $cache -Value $text -Encoding UTF8
+                return $text
+            }
+        } catch { }
+    }
+    return $null
+}
+
+function ConvertFrom-InstallerYaml([string]$Text) {
+    # Small reader for winget installer manifests. Handles root defaults, the Installers list
+    # and InstallerSwitches at both levels. Not a full YAML parser, it doesn't need to be.
+    $root    = @{}
+    $rootSw  = @{}
+    $items   = New-Object System.Collections.ArrayList
+    $cur     = $null
+    $mode    = 'root'
+    $swTarget = $null
+    $swIndent = -1
+    $itemIndent = -1
+    $clean = { param($v) $v.Trim().Trim("'").Trim('"') }
+
+    foreach ($raw in ($Text -split "`r?`n")) {
+        if ($raw -match '^\s*(#|$)') { continue }
+        $line   = $raw.TrimEnd()
+        $indent = $line.Length - $line.TrimStart().Length
+
+        if ($null -ne $swTarget -and $indent -le $swIndent) { $swTarget = $null }
+
+        # new installer entry: "- Architecture: x64" (any indent while in the Installers block)
+        if ($mode -eq 'inst' -and $line -match '^\s*-\s+(\w+):\s*(.*)$' -and ($itemIndent -lt 0 -or $indent -eq $itemIndent)) {
+            $itemIndent = $indent
+            $cur = @{ Switches = @{} }
+            [void]$items.Add($cur)
+            $swTarget = $null
+            $cur[$matches[1]] = & $clean $matches[2]
+            continue
+        }
+
+        if ($indent -eq 0) {
+            $swTarget = $null
+            if ($line -match '^Installers:\s*$') { $mode = 'inst'; continue }
+            $mode = 'root'
+            if ($line -match '^(\w+):\s*(.*)$') {
+                $k = $matches[1]; $v = & $clean $matches[2]
+                if ($k -eq 'InstallerSwitches' -and $v -eq '') { $swTarget = $rootSw; $swIndent = 0 }
+                else { $root[$k] = $v }
+            }
+            continue
+        }
+
+        if ($line -match '^\s+(\w+):\s*(.*)$') {
+            $k = $matches[1]; $v = & $clean $matches[2]
+            if ($null -ne $swTarget) { $swTarget[$k] = $v; continue }
+            # only keys that belong to the installer itself, not to lists nested inside it
+            if ($mode -eq 'inst' -and $null -ne $cur -and $indent -eq ($itemIndent + 2)) {
+                if ($k -eq 'InstallerSwitches' -and $v -eq '') { $swTarget = $cur.Switches; $swIndent = $indent }
+                else { $cur[$k] = $v }
+            }
+        }
+    }
+    [pscustomobject]@{ Root = $root; RootSwitches = $rootSw; Installers = $items }
+}
+
+function Get-SilentCommand([string]$Type, [string]$Silent, [string]$FileName) {
+    $f = '"' + $FileName + '"'
+    switch -Regex ($Type) {
+        '^(msi|wix)$' {
+            $extra = if ($Silent -and $Silent -notmatch '^/(quiet|qn)$') { ' ' + $Silent } else { '' }
+            return "msiexec /i $f /qn /norestart$extra"
+        }
+        '^(msix|appx)$' { return "Add-AppxPackage -Path $f    (PowerShell)" }
+        '^portable$'    { return 'Portable app, nothing to install. Copy the file where you want it.' }
+        '^zip$'         { return 'Zip file. Unzip it, then run the installer inside with the same switches.' }
+    }
+    if ($Silent) { return "$f $Silent" }
+    switch ($Type) {
+        'nullsoft' { return "$f /S" }
+        'inno'     { return "$f /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-" }
+        'burn'     { return "$f /quiet /norestart" }
+        default    { return "No silent switch published for this exe. Try /S, /silent or /quiet, or use the winget command." }
+    }
+}
+
+function Get-AppRelease([string]$Id) {
+    $pkg = Get-LatestPackage $Id
+    if (-not $pkg) { return $null }
+    $version = [string]$pkg.Version
+    $rows = @()
+    $releaseDate = ''
+    $text = Get-ManifestText $Id $version
+    if ($text) {
+        $m = ConvertFrom-InstallerYaml $text
+        $releaseDate = $m.Root['ReleaseDate']
+        foreach ($i in $m.Installers) {
+            if (-not $i['InstallerUrl']) { continue }
+            $type   = if ($i['InstallerType']) { $i['InstallerType'] } else { $m.Root['InstallerType'] }
+            $silent = if ($i.Switches['Silent']) { $i.Switches['Silent'] } else { $m.RootSwitches['Silent'] }
+            $scope  = if ($i['Scope']) { $i['Scope'] } elseif ($m.Root['Scope']) { $m.Root['Scope'] } else { 'Any' }
+            if (-not $releaseDate -and $i['ReleaseDate']) { $releaseDate = $i['ReleaseDate'] }
+            $url  = $i['InstallerUrl']
+            $file = [IO.Path]::GetFileName(([uri]$url).AbsolutePath)
+            if (-not $file) { $file = 'installer' }
+            $arch = $i['Architecture']
+            $label = switch ($arch) {
+                'x64'     { 'x64 (64-bit)' }
+                'x86'     { 'x86 (32-bit)' }
+                'arm64'   { 'ARM64' }
+                'neutral' { 'Any (neutral)' }
+                default   { $arch }
+            }
+            $rows += [pscustomobject]@{
+                Architecture = $label
+                Type         = $type
+                Scope        = $scope
+                Language     = $i['InstallerLocale']
+                DownloadUrl  = $url
+                SilentCmd    = Get-SilentCommand $type $silent $file
+            }
+        }
+    }
+    [pscustomobject]@{
+        Id          = $Id
+        Name        = [string]$pkg.Name
+        Version     = $version
+        ReleaseDate = $releaseDate
+        Installers  = $rows
+        WingetCmd   = "winget install --id $Id --exact --silent --accept-package-agreements --accept-source-agreements"
+        Found       = [bool]$text
+    }
+}
+
+# ---------------------------------------------------------------- watch list
+function New-WatchItem($Id, $Name, $Version, $FirstSeen, $Previous, $IsNew, $LastChecked, $Status) {
+    [pscustomobject]@{
+        Id              = [string]$Id
+        Name            = [string]$Name
+        LatestVersion   = [string]$Version
+        PreviousVersion = [string]$Previous
+        FirstSeen       = [string]$FirstSeen
+        IsNew           = [bool]$IsNew
+        LastChecked     = [string]$LastChecked
+        Status          = [string]$Status
+    }
+}
+
+function Get-WatchList {
+    if (-not (Test-Path $WatchFile)) { return @() }
+    $raw = Get-Content -Path $WatchFile -Raw
+    if (-not $raw.Trim()) { return @() }
+    @(($raw | ConvertFrom-Json) | ForEach-Object {
+        New-WatchItem $_.Id $_.Name $_.LatestVersion $_.FirstSeen $_.PreviousVersion $_.IsNew $_.LastChecked $_.Status
+    })
+}
+
+function Save-WatchList($List) {
+    ConvertTo-Json -InputObject @($List) -Depth 4 | Set-Content -Path $WatchFile -Encoding UTF8
+}
+
+function Update-WatchList {
+    # Returns the items that have a new version since the last check.
+    $list = Get-WatchList
+    $now  = Get-Date -Format 'yyyy-MM-dd HH:mm'
+    $new  = @()
+    foreach ($w in $list) {
+        $pkg = Get-LatestPackage $w.Id
+        $w.LastChecked = $now
+        if (-not $pkg) { $w.Status = 'Not found in winget'; continue }
+        $v = [string]$pkg.Version
+        if ($w.LatestVersion -ne $v) {
+            if ($w.LatestVersion) {
+                $w.PreviousVersion = $w.LatestVersion
+                $w.IsNew  = $true
+                $new += $w
+                Write-Log ("New version: {0} {1} (was {2})" -f $w.Name, $v, $w.PreviousVersion)
+            }
+            $w.LatestVersion = $v
+            $w.FirstSeen     = $now
+        }
+        $w.Status = if ($w.IsNew) { "New: $($w.LatestVersion)" } else { 'Up to date' }
+    }
+    Save-WatchList $list
+    return $new
+}
+
+function Show-Toast([string]$Title, [string]$Body) {
+    try {
+        [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+        [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
+        $e = [Security.SecurityElement]
+        $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+        $xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$($e::Escape($Title))</text><text>$($e::Escape($Body))</text></binding></visual></toast>")
+        $appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+        [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show([Windows.UI.Notifications.ToastNotification]::new($xml))
+    } catch {
+        Write-Log "Toast failed: $($_.Exception.Message)"
+    }
+}
+
+function Send-NewVersionAlert($New) {
+    if (-not $New -or $New.Count -eq 0) { return }
+    $body = ($New | ForEach-Object { "$($_.Name) $($_.LatestVersion)" }) -join ', '
+    $title = if ($New.Count -eq 1) { 'New version released' } else { "$($New.Count) new versions released" }
+    Show-Toast $title $body
+}
+
+# ---------------------------------------------------------------- headless mode for the scheduled task
+if ($CheckOnly) {
+    try {
+        Initialize-WinGet
+        $new = Update-WatchList
+        Send-NewVersionAlert $new
+        Write-Log ("Background check done, {0} new" -f @($new).Count)
+    } catch {
+        Write-Log "Background check failed: $($_.Exception.Message)"
+    }
+    return
+}
+
+# ---------------------------------------------------------------- GUI
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+
+[xml]$xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="App Version Tracker" Width="1280" Height="820" MinWidth="980" MinHeight="620"
+        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13" Background="#F4F6FA">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Padding" Value="12,6"/>
+      <Setter Property="Margin" Value="0,0,8,0"/>
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="BorderBrush" Value="#B8C2D3"/>
+    </Style>
+    <Style x:Key="Pri" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="#1F5FD6"/>
+      <Setter Property="Foreground" Value="White"/>
+      <Setter Property="BorderBrush" Value="#1F5FD6"/>
+    </Style>
+    <Style TargetType="DataGrid">
+      <Setter Property="AutoGenerateColumns" Value="False"/>
+      <Setter Property="IsReadOnly" Value="True"/>
+      <Setter Property="SelectionMode" Value="Single"/>
+      <Setter Property="HeadersVisibility" Value="Column"/>
+      <Setter Property="GridLinesVisibility" Value="Horizontal"/>
+      <Setter Property="HorizontalGridLinesBrush" Value="#E3E7EE"/>
+      <Setter Property="RowHeight" Value="28"/>
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="BorderBrush" Value="#D5DBE5"/>
+      <Setter Property="CanUserAddRows" Value="False"/>
+    </Style>
+  </Window.Resources>
+  <Grid Margin="16">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <DockPanel Grid.Row="0" Margin="0,0,0,12">
+      <StackPanel DockPanel.Dock="Left">
+        <TextBlock Text="App Version Tracker" FontSize="22" FontWeight="SemiBold"/>
+        <TextBlock Text="Latest stable versions, download links and silent install commands, from the winget catalogue." Foreground="#55606E"/>
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+        <Button x:Name="btnCheck" Content="Check watch list now" Style="{StaticResource Pri}"/>
+        <Button x:Name="btnSchedule" Content="Alert me automatically"/>
+      </StackPanel>
+    </DockPanel>
+
+    <TabControl Grid.Row="1" x:Name="tabs">
+      <TabItem Header="  Watch list  ">
+        <DockPanel Margin="8">
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+            <Button x:Name="btnSeen" Content="Mark as seen"/>
+            <Button x:Name="btnRemove" Content="Remove from watch list"/>
+            <Button x:Name="btnExport" Content="Export to CSV"/>
+            <TextBlock Text="Yellow rows have a new version since you last looked." VerticalAlignment="Center" Foreground="#55606E"/>
+          </StackPanel>
+          <DataGrid x:Name="dgWatch">
+            <DataGrid.RowStyle>
+              <Style TargetType="DataGridRow">
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsNew}" Value="True">
+                    <Setter Property="Background" Value="#FFF4C2"/>
+                    <Setter Property="FontWeight" Value="SemiBold"/>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </DataGrid.RowStyle>
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="App" Binding="{Binding Name}" Width="2*"/>
+              <DataGridTextColumn Header="Winget ID" Binding="{Binding Id}" Width="2*"/>
+              <DataGridTextColumn Header="Latest stable" Binding="{Binding LatestVersion}" Width="*"/>
+              <DataGridTextColumn Header="Previous" Binding="{Binding PreviousVersion}" Width="*"/>
+              <DataGridTextColumn Header="Spotted on" Binding="{Binding FirstSeen}" Width="*"/>
+              <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="*"/>
+              <DataGridTextColumn Header="Last checked" Binding="{Binding LastChecked}" Width="*"/>
+            </DataGrid.Columns>
+          </DataGrid>
+        </DockPanel>
+      </TabItem>
+
+      <TabItem Header="  Installed on this PC  ">
+        <DockPanel Margin="8">
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+            <Button x:Name="btnLoadInstalled" Content="Refresh list"/>
+            <Button x:Name="btnTrackInstalled" Content="Add selected to watch list" Style="{StaticResource Pri}"/>
+            <TextBox x:Name="txtFilter" Width="240" VerticalContentAlignment="Center" Padding="6,3" ToolTip="Filter by name or ID"/>
+            <CheckBox x:Name="chkUpdates" Content="Only show apps with an update" VerticalAlignment="Center" Margin="12,0,0,0"/>
+          </StackPanel>
+          <DataGrid x:Name="dgInstalled">
+            <DataGrid.RowStyle>
+              <Style TargetType="DataGridRow">
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding UpdateAvailable}" Value="Yes">
+                    <Setter Property="Background" Value="#FFF4C2"/>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </DataGrid.RowStyle>
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="App" Binding="{Binding Name}" Width="2*"/>
+              <DataGridTextColumn Header="Winget ID" Binding="{Binding Id}" Width="2*"/>
+              <DataGridTextColumn Header="Installed" Binding="{Binding Installed}" Width="*"/>
+              <DataGridTextColumn Header="Latest stable" Binding="{Binding Latest}" Width="*"/>
+              <DataGridTextColumn Header="Update?" Binding="{Binding UpdateAvailable}" Width="0.6*"/>
+              <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="0.7*"/>
+            </DataGrid.Columns>
+          </DataGrid>
+        </DockPanel>
+      </TabItem>
+
+      <TabItem Header="  Add apps  ">
+        <DockPanel Margin="8">
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+            <TextBox x:Name="txtSearch" Width="360" VerticalContentAlignment="Center" Padding="6,4" ToolTip="App name or winget ID, e.g. Chrome, 7-Zip, Notepad++"/>
+            <Button x:Name="btnSearch" Content="Search" Margin="8,0,8,0" Style="{StaticResource Pri}"/>
+            <Button x:Name="btnTrackSearch" Content="Add selected to watch list"/>
+          </StackPanel>
+          <DataGrid x:Name="dgSearch">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="App" Binding="{Binding Name}" Width="2*"/>
+              <DataGridTextColumn Header="Winget ID" Binding="{Binding Id}" Width="2*"/>
+              <DataGridTextColumn Header="Latest stable" Binding="{Binding Version}" Width="*"/>
+              <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="0.7*"/>
+            </DataGrid.Columns>
+          </DataGrid>
+        </DockPanel>
+      </TabItem>
+    </TabControl>
+
+    <GroupBox Grid.Row="2" Header="Selected app" Margin="0,12,0,0" Padding="8" Background="White">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
+          <TextBlock x:Name="txtApp" FontSize="16" FontWeight="SemiBold" Text="Pick an app to see its download links and silent install command."/>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+          <StackPanel Orientation="Horizontal">
+            <Button x:Name="btnOpen" Content="Download selected build"/>
+            <Button x:Name="btnCopyUrl" Content="Copy download link"/>
+            <Button x:Name="btnCopySilent" Content="Copy silent install command"/>
+            <Button x:Name="btnCopyWinget" Content="Copy winget command"/>
+          </StackPanel>
+          <TextBox x:Name="txtWinget" IsReadOnly="True" Margin="0,8,0,0" Padding="6,4" FontFamily="Consolas" Background="#F7F8FB"/>
+        </StackPanel>
+        <DataGrid x:Name="dgInst" Height="150">
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="Build" Binding="{Binding Architecture}" Width="0.8*"/>
+            <DataGridTextColumn Header="Installer" Binding="{Binding Type}" Width="0.6*"/>
+            <DataGridTextColumn Header="Scope" Binding="{Binding Scope}" Width="0.5*"/>
+            <DataGridTextColumn Header="Download link" Binding="{Binding DownloadUrl}" Width="3*"/>
+            <DataGridTextColumn Header="Silent install" Binding="{Binding SilentCmd}" Width="3*"/>
+          </DataGrid.Columns>
+        </DataGrid>
+      </DockPanel>
+    </GroupBox>
+
+    <TextBlock Grid.Row="3" x:Name="txtStatus" Margin="2,10,0,0" Foreground="#55606E" Text="Starting..."/>
+  </Grid>
+</Window>
+'@
+
+$win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+$ui = @{}
+$xaml.SelectNodes('//*[@*[local-name()="Name"]]') | ForEach-Object {
+    $n = $_.Attributes | Where-Object { $_.LocalName -eq 'Name' } | Select-Object -First 1
+    if ($n) { $ui[$n.Value] = $win.FindName($n.Value) }
+}
+
+$script:Installed = @()
+$script:Current   = $null
+
+function Set-Status([string]$Text) {
+    $ui.txtStatus.Text = $Text
+    $win.Dispatcher.Invoke([action]{}, [Windows.Threading.DispatcherPriority]::Background)
+}
+
+function Invoke-Busy([string]$Text, [scriptblock]$Work) {
+    $win.Cursor = [Windows.Input.Cursors]::Wait
+    Set-Status $Text
+    try { & $Work }
+    catch {
+        Set-Status "Something went wrong: $($_.Exception.Message)"
+        Write-Log "GUI error: $($_.Exception.Message)"
+    }
+    finally { $win.Cursor = $null }
+}
+
+function Show-WatchList { $ui.dgWatch.ItemsSource = @(Get-WatchList) }
+
+function Show-Installed {
+    $f = $ui.txtFilter.Text.Trim()
+    $rows = $script:Installed
+    if ($f) { $rows = @($rows | Where-Object { $_.Name -like "*$f*" -or $_.Id -like "*$f*" }) }
+    if ($ui.chkUpdates.IsChecked) { $rows = @($rows | Where-Object { $_.UpdateAvailable -eq 'Yes' }) }
+    $ui.dgInstalled.ItemsSource = @($rows)
+}
+
+function Load-Installed {
+    Invoke-Busy 'Reading the apps installed on this PC. This can take a minute...' {
+        $script:Installed = @(Get-WinGetPackage | Sort-Object Name | ForEach-Object {
+            $latest = if ($_.IsUpdateAvailable -and $_.AvailableVersions) { [string]$_.AvailableVersions[0] }
+                      elseif ($_.Source) { [string]$_.InstalledVersion } else { 'Not in winget' }
+            [pscustomobject]@{
+                Name            = [string]$_.Name
+                Id              = [string]$_.Id
+                Installed       = [string]$_.InstalledVersion
+                Latest          = $latest
+                UpdateAvailable = if ($_.IsUpdateAvailable) { 'Yes' } else { '' }
+                Source          = if ($_.Source) { [string]$_.Source } else { 'Local only' }
+            }
+        })
+        Show-Installed
+        $upd = @($script:Installed | Where-Object { $_.UpdateAvailable -eq 'Yes' }).Count
+        Set-Status ("{0} apps installed, {1} with an update available." -f $script:Installed.Count, $upd)
+    }
+}
+
+function Show-Details([string]$Id) {
+    if (-not $Id -or $Id -match '^(ARP|MSIX)\\') {
+        $ui.txtApp.Text = 'This app is not in the winget catalogue, so there is no download link to show.'
+        $ui.dgInst.ItemsSource = $null; $ui.txtWinget.Text = ''; $script:Current = $null
+        return
+    }
+    Invoke-Busy "Looking up $Id..." {
+        $r = Get-AppRelease $Id
+        $script:Current = $r
+        if (-not $r) {
+            $ui.txtApp.Text = "$Id was not found in the winget catalogue."
+            $ui.dgInst.ItemsSource = $null; $ui.txtWinget.Text = ''
+            Set-Status 'Not found.'
+            return
+        }
+        $rel = if ($r.ReleaseDate) { ", released $($r.ReleaseDate)" } else { '' }
+        $ui.txtApp.Text = "$($r.Name)  $($r.Version)$rel"
+        $ui.dgInst.ItemsSource = @($r.Installers)
+        if ($r.Installers.Count) { $ui.dgInst.SelectedIndex = 0 }
+        $ui.txtWinget.Text = $r.WingetCmd
+        $archs = ($r.Installers | ForEach-Object { $_.Architecture } | Select-Object -Unique) -join ', '
+        if ($r.Found) { Set-Status "Builds available: $archs" }
+        else { Set-Status 'Latest version found, but the manifest could not be downloaded. Use the winget command.' }
+    }
+}
+
+function Add-ToWatch($Id, $Name) {
+    if (-not $Id) { Set-Status 'Pick an app first.'; return }
+    if ($Id -match '^(ARP|MSIX)\\') { Set-Status "$Name is not in the winget catalogue, so it can't be tracked. Search for it on the Add apps tab."; return }
+    $list = @(Get-WatchList)
+    if ($list | Where-Object { $_.Id -eq $Id }) { Set-Status "$Name is already on your watch list."; return }
+    Invoke-Busy "Adding $Name..." {
+        $pkg = Get-LatestPackage $Id
+        $v = if ($pkg) { [string]$pkg.Version } else { '' }
+        $list += New-WatchItem $Id $Name $v (Get-Date -Format 'yyyy-MM-dd HH:mm') '' $false (Get-Date -Format 'yyyy-MM-dd HH:mm') 'Up to date'
+        Save-WatchList $list
+        Show-WatchList
+        Set-Status "$Name added. Latest stable is $v."
+    }
+}
+
+function Copy-Text([string]$Text, [string]$What) {
+    if ($Text) { [Windows.Clipboard]::SetText($Text); Set-Status "$What copied." } else { Set-Status 'Nothing to copy.' }
+}
+
+# ---- events
+function Invoke-Check {
+    Invoke-Busy 'Checking your watch list for new versions...' {
+        $new = @(Update-WatchList)
+        Show-WatchList
+        Send-NewVersionAlert $new
+        Set-Status ("Checked at {0}. {1} new version(s)." -f (Get-Date -Format 'HH:mm'), $new.Count)
+    }
+}
+$ui.btnCheck.Add_Click({ Invoke-Check })
+
+$ui.btnSchedule.Add_Click({
+    Invoke-Busy 'Setting up the background check...' {
+        $copy = Join-Path $Root 'AppVersionTracker.ps1'
+        if ($PSCommandPath -and $PSCommandPath -ne $copy) { Copy-Item -Path $PSCommandPath -Destination $copy -Force }
+        $action   = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$copy`" -CheckOnly"
+        $every4h  = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Hours 4)
+        $atLogon  = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+        $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        $who      = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive
+        Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger @($every4h, $atLogon) -Settings $settings -Principal $who -Force | Out-Null
+        Set-Status "Done. Your watch list is checked every 4 hours and when you sign in. New versions pop up as a Windows notification."
+    }
+})
+
+$ui.btnSeen.Add_Click({
+    $sel = $ui.dgWatch.SelectedItem
+    $list = @(Get-WatchList)
+    foreach ($w in $list) { if (-not $sel -or $w.Id -eq $sel.Id) { $w.IsNew = $false; $w.Status = 'Up to date' } }
+    Save-WatchList $list; Show-WatchList
+    Set-Status $(if ($sel) { "$($sel.Name) marked as seen." } else { 'Everything marked as seen.' })
+})
+
+$ui.btnRemove.Add_Click({
+    $sel = $ui.dgWatch.SelectedItem
+    if (-not $sel) { Set-Status 'Pick an app first.'; return }
+    $ok = [Windows.MessageBox]::Show("Stop tracking $($sel.Name)?", 'Remove from watch list', 'YesNo', 'Question')
+    if ($ok -ne 'Yes') { return }
+    Save-WatchList @(Get-WatchList | Where-Object { $_.Id -ne $sel.Id })
+    Show-WatchList
+    Set-Status "$($sel.Name) removed."
+})
+
+$ui.btnExport.Add_Click({
+    $dlg = New-Object Microsoft.Win32.SaveFileDialog
+    $dlg.Filter = 'CSV file (*.csv)|*.csv'
+    $dlg.FileName = 'App versions ' + (Get-Date -Format 'yyyy-MM-dd') + '.csv'
+    if (-not $dlg.ShowDialog()) { return }
+    Invoke-Busy 'Exporting with download links and silent commands...' {
+        $rows = foreach ($w in Get-WatchList) {
+            $r = Get-AppRelease $w.Id
+            if ($r -and $r.Installers.Count) {
+                foreach ($i in $r.Installers) {
+                    [pscustomobject]@{ App = $w.Name; Id = $w.Id; Version = $r.Version; Released = $r.ReleaseDate; Build = $i.Architecture; Installer = $i.Type; DownloadUrl = $i.DownloadUrl; SilentInstall = $i.SilentCmd; Winget = $r.WingetCmd }
+                }
+            } else {
+                [pscustomobject]@{ App = $w.Name; Id = $w.Id; Version = $w.LatestVersion; Released = ''; Build = ''; Installer = ''; DownloadUrl = ''; SilentInstall = ''; Winget = "winget install --id $($w.Id) --exact --silent" }
+            }
+        }
+        $rows | Export-Csv -Path $dlg.FileName -NoTypeInformation -Encoding UTF8
+        Set-Status "Saved to $($dlg.FileName)"
+    }
+})
+
+$ui.btnLoadInstalled.Add_Click({ Load-Installed })
+$ui.txtFilter.Add_TextChanged({ Show-Installed })
+$ui.chkUpdates.Add_Click({ Show-Installed })
+$ui.btnTrackInstalled.Add_Click({ $s = $ui.dgInstalled.SelectedItem; if ($s) { Add-ToWatch $s.Id $s.Name } else { Set-Status 'Pick an app first.' } })
+
+$doSearch = {
+    $q = $ui.txtSearch.Text.Trim()
+    if (-not $q) { Set-Status 'Type an app name first.'; return }
+    Invoke-Busy "Searching winget for '$q'..." {
+        $res = @(Find-WinGetPackage -Query $q -Source winget -ErrorAction SilentlyContinue | Select-Object -First 50 | ForEach-Object {
+            [pscustomobject]@{ Name = [string]$_.Name; Id = [string]$_.Id; Version = [string]$_.Version; Source = [string]$_.Source }
+        })
+        $ui.dgSearch.ItemsSource = $res
+        Set-Status ("{0} result(s) for '{1}'." -f $res.Count, $q)
+    }
+}
+$ui.btnSearch.Add_Click($doSearch)
+$ui.txtSearch.Add_KeyDown({ if ($_.Key -eq 'Return') { & $doSearch } })
+$ui.btnTrackSearch.Add_Click({ $s = $ui.dgSearch.SelectedItem; if ($s) { Add-ToWatch $s.Id $s.Name } else { Set-Status 'Pick an app first.' } })
+
+foreach ($g in @($ui.dgWatch, $ui.dgInstalled, $ui.dgSearch)) {
+    $g.Add_SelectionChanged({ param($src, $evt) if ($src.SelectedItem) { Show-Details $src.SelectedItem.Id } })
+}
+
+$ui.btnOpen.Add_Click({ $i = $ui.dgInst.SelectedItem; if ($i) { Start-Process $i.DownloadUrl } else { Set-Status 'Pick a build in the list first.' } })
+$ui.btnCopyUrl.Add_Click({ Copy-Text ($ui.dgInst.SelectedItem.DownloadUrl) 'Download link' })
+$ui.btnCopySilent.Add_Click({ Copy-Text ($ui.dgInst.SelectedItem.SilentCmd) 'Silent install command' })
+$ui.btnCopyWinget.Add_Click({ Copy-Text $ui.txtWinget.Text 'Winget command' })
+
+$win.Add_ContentRendered({
+    Invoke-Busy 'Getting winget ready...' { Initialize-WinGet }
+    Show-WatchList
+    if (@(Get-WatchList).Count) { Invoke-Check }
+    else { $ui.tabs.SelectedIndex = 2; Set-Status 'Your watch list is empty. Search for an app below, or pick one from Installed on this PC.' }
+    Load-Installed
+})
+
+[void]$win.ShowDialog()
+</script>
+<script type="text/plain" id="ps-os-detect">
+<#
+  Detection script: {{CVE}} ({{TITLE}})
+  Checks the fix is installed AND the device has restarted onto it.
+  Exit 0 = fixed. Exit 1 = needs fixing (Intune then runs the remediation script).
+
+  Intune: Devices > Scripts and remediations > Remediations > Create.
+  Run as: System. Run in 64-bit PowerShell: Yes. Schedule: Hourly or Daily.
+  Generated by the IT service desk on {{DATE}}.
+#>
+$KBs    = @({{KBLIST}})
+$MinUBR = @{ {{BUILDMAP}} }   # Windows build number = lowest patch level (UBR) that includes the fix
+
+$cv    = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+$build = [int]$cv.CurrentBuildNumber
+$ubr   = [int]$cv.UBR
+$hf    = Get-HotFix -ErrorAction SilentlyContinue | Where-Object { $KBs -contains $_.HotFixID }
+
+if ($MinUBR.ContainsKey($build)) {
+    if ($ubr -ge $MinUBR[$build]) { Write-Output "Fixed: build $build.$ubr"; exit 0 }
+    if ($hf) { Write-Output "Installed but waiting for a restart: build $build.$ubr"; exit 1 }
+    Write-Output "Not fixed: build $build.$ubr, needs $build.$($MinUBR[$build]) or later"; exit 1
+}
+if ($hf) { Write-Output "Fixed: $($hf.HotFixID -join ', ') installed (build $build.$ubr)"; exit 0 }
+Write-Output "Not fixed: build $build.$ubr has none of $($KBs -join ', ')"; exit 1
+</script>
+<script type="text/plain" id="ps-os-fix">
+<#
+  Remediation script: {{CVE}} ({{TITLE}})
+  Finds {{KBTEXT}} on Windows Update, downloads and installs it, then (optionally)
+  schedules a restart with a warning to the user.
+
+  Intune: use as the remediation script next to the detection script.
+  Run as: System. Run in 64-bit PowerShell: Yes.
+  To run by hand, open PowerShell as administrator:  .\{{FIXNAME}} -RestartInMinutes 10
+  Log: C:\ProgramData\ITServiceDesk\Logs
+  Generated by the IT service desk on {{DATE}}.
+#>
+param(
+    [int]$RestartInMinutes = {{RESTART}}   # 0 = don't restart. Anything else = restart after this many minutes, with a warning.
+)
+
+$KBs    = @({{KBLIST}})
+$LogDir = Join-Path $env:ProgramData 'ITServiceDesk\Logs'
+New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
+$Log = Join-Path $LogDir ('{{CVE}}-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+function Write-Log([string]$Message) {
+    Add-Content -Path $Log -Value ('{0}  {1}' -f (Get-Date -Format 's'), $Message)
+    Write-Output $Message
+}
+
+try {
+    Write-Log "Looking for $($KBs -join ', ') on $env:COMPUTERNAME"
+    $session = New-Object -ComObject Microsoft.Update.Session
+    $session.ClientApplicationID = 'IT service desk remediation'
+    $searcher = $session.CreateUpdateSearcher()
+    $searcher.ServerSelection = 2      # ask Windows Update directly, even if WSUS is set
+    $searcher.Online = $true
+    $result = $searcher.Search("IsInstalled=0 and Type='Software' and IsHidden=0")
+
+    $wanted = New-Object -ComObject Microsoft.Update.UpdateColl
+    foreach ($u in $result.Updates) {
+        foreach ($id in $u.KBArticleIDs) {
+            if ($KBs -contains ('KB' + $id)) {
+                if (-not $u.EulaAccepted) { $u.AcceptEula() }
+                [void]$wanted.Add($u)
+                Write-Log "Found: $($u.Title)"
+            }
+        }
+    }
+
+    if ($wanted.Count -eq 0) {
+        if (Get-HotFix -ErrorAction SilentlyContinue | Where-Object { $KBs -contains $_.HotFixID }) {
+            Write-Log 'Already installed. It may still need a restart.'
+        } else {
+            Write-Log 'Windows Update did not offer the fix. Check the device can reach Windows Update, or install the .msu from the Microsoft Update Catalog.'
+            exit 1
+        }
+    } else {
+        $downloader = $session.CreateUpdateDownloader()
+        $downloader.Updates = $wanted
+        $dl = $downloader.Download()
+        Write-Log "Download result: $($dl.ResultCode) (2 = succeeded)"
+
+        $installer = $session.CreateUpdateInstaller()
+        $installer.Updates = $wanted
+        $res = $installer.Install()
+        Write-Log "Install result: $($res.ResultCode) (2 = succeeded, 3 = succeeded with errors)"
+        if ($res.ResultCode -ne 2 -and $res.ResultCode -ne 3) { exit 1 }
+    }
+
+    $sys = New-Object -ComObject Microsoft.Update.SystemInfo
+    if ($sys.RebootRequired) {
+        if ($RestartInMinutes -gt 0) {
+            $msg = "From IT: a critical security update has been installed. This is critical for security reasons. Please save your documents. Your computer will restart in $RestartInMinutes minutes. Questions? Call IT on {{PHONE}}."
+            & shutdown.exe /r /t ($RestartInMinutes * 60) /c $msg /d p:2:18
+            Write-Log "Restart scheduled in $RestartInMinutes minutes."
+        } else {
+            Write-Log 'Restart needed to finish. Not restarting automatically.'
+        }
+    }
+    exit 0
+}
+catch {
+    Write-Log "Error: $($_.Exception.Message)"
+    exit 1
+}
+</script>
+<script type="text/plain" id="ps-app-detect">
+<#
+  Detection script: {{CVE}} ({{TITLE}})
+  Checks if winget has an upgrade waiting for {{APPNAME}}.
+  Exit 0 = up to date or not installed. Exit 1 = needs updating.
+
+  Intune: Devices > Scripts and remediations > Remediations > Create.
+  Run as: System. Run in 64-bit PowerShell: Yes.
+  Generated by the IT service desk on {{DATE}}.
+#>
+$Id = '{{WINGETID}}'
+$winget = Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue |
+          Sort-Object FullName -Descending | Select-Object -First 1
+if (-not $winget) { Write-Output 'winget not found on this device'; exit 0 }
+
+$list = & $winget.FullName list --id $Id --exact --accept-source-agreements 2>$null | Out-String
+if ($list -notmatch [regex]::Escape($Id)) { Write-Output "$Id is not installed"; exit 0 }
+
+$up = & $winget.FullName upgrade --id $Id --exact --accept-source-agreements 2>$null | Out-String
+if ($up -match [regex]::Escape($Id)) { Write-Output "Update available for $Id"; exit 1 }
+Write-Output "$Id is up to date"; exit 0
+</script>
+<script type="text/plain" id="ps-app-fix">
+<#
+  Remediation script: {{CVE}} ({{TITLE}})
+  Updates {{APPNAME}} to the latest version with winget, silently, for all users.
+
+  Intune: use as the remediation script next to the detection script.
+  Run as: System. Run in 64-bit PowerShell: Yes.
+  Log: C:\ProgramData\ITServiceDesk\Logs
+  Generated by the IT service desk on {{DATE}}.
+#>
+$Id = '{{WINGETID}}'
+$LogDir = Join-Path $env:ProgramData 'ITServiceDesk\Logs'
+New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
+$Log = Join-Path $LogDir ('{{CVE}}-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+
+$winget = Get-ChildItem "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue |
+          Sort-Object FullName -Descending | Select-Object -First 1
+if (-not $winget) { Add-Content $Log 'winget not found'; Write-Output 'winget not found'; exit 1 }
+
+& $winget.FullName upgrade --id $Id --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity *>&1 |
+    Tee-Object -FilePath $Log -Append | Out-Null
+$code = $LASTEXITCODE
+Add-Content $Log "winget exit code: $code"
+if ($code -eq 0) { Write-Output "$Id updated"; exit 0 }
+Write-Output "winget returned $code. See $Log"; exit 1
+</script>

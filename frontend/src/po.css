@@ -1,0 +1,9 @@
+#root{display:contents}
+.po-boot{min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:'Source Sans 3',Arial,sans-serif;background:#f4f6fb;color:#1b2140;padding:24px;box-sizing:border-box}
+.po-boot .box{max-width:560px;background:#fff;border:1px solid #d9dce8;border-radius:12px;padding:28px 30px;box-shadow:0 6px 24px rgba(20,30,80,.08)}
+.po-boot h1{margin:0 0 8px;font-size:22px}
+.po-boot p{margin:6px 0;line-height:1.5}
+.po-boot code{background:#eef0f7;padding:1px 6px;border-radius:4px}
+.po-boot button{margin-top:14px;font:inherit;font-weight:600;background:#2f6fd6;color:#fff;border:0;border-radius:8px;padding:9px 16px;cursor:pointer}
+.po-save{position:fixed;right:14px;bottom:14px;z-index:99999;background:#b42318;color:#fff;font:600 13px 'Source Sans 3',Arial,sans-serif;padding:8px 12px;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.2)}
+.po-demo-banner{position:fixed;left:14px;bottom:14px;z-index:99998;background:#173b67;color:#fff;font:600 12px 'Source Sans 3',Arial,sans-serif;padding:8px 12px;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.2)}

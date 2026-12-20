@@ -1,0 +1,33 @@
+{
+ "items": {
+  "tickets": "id",
+  "changes": "id",
+  "assets": "tag",
+  "lic": "id",
+  "cis": "id",
+  "kb": "id",
+  "problems": "id",
+  "news": "id",
+  "audits": "id",
+  "outbox": "id",
+  "offices": "code",
+  "appw": "id"
+ },
+ "values": [
+  "archive",
+  "licLog",
+  "svc",
+  "catcats",
+  "synclog",
+  "reopens",
+  "miCfg",
+  "fav",
+  "svcHome",
+  "vip",
+  "kbSub",
+  "self",
+  "y2025",
+  "cols",
+  "_prn"
+ ]
+}
