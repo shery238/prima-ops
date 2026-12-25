@@ -3,6 +3,9 @@
 Start:  uvicorn main:app --reload
 Docs:   http://localhost:8000/docs
 """
+import hashlib
+import json
+import hmac
 import re
 import secrets
 from datetime import datetime, timezone
@@ -74,7 +77,14 @@ async def user_from_token(authorization: Optional[str]):
 
 
 def person_out(p: dict) -> dict:
-    return {"name": p["name"], "dept": p.get("dept", ""), "group": p.get("group", "staff"), "role": p.get("role", "")}
+    return {"name": p["name"], "email": p.get("email", ""), "dept": p.get("dept", ""), "country": p.get("country", ""),
+            "group": p.get("group", "staff"), "role": p.get("role", "")}
+
+
+def password_ok(person: dict, password: str) -> bool:
+    salt, want = person.get("salt", ""), person.get("password_hash", "")
+    got = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 200_000).hex() if salt else ""
+    return bool(want) and hmac.compare_digest(got, want)
 
 
 # ---------- models ----------
@@ -96,7 +106,9 @@ class BulkIn(BaseModel):
 
 
 class LoginIn(BaseModel):
-    name: str
+    name: Optional[str] = None       # "Pick an account" on the sign-in screen
+    email: Optional[str] = None      # email and password form on the sign-in screen
+    password: Optional[str] = None
 
 
 # ---------- health and bootstrap ----------
@@ -276,7 +288,46 @@ async def get_setting(key: str):
 async def put_setting(key: str, body: SettingIn):
     check_key(key, "Setting")
     await db[config.SETTINGS].update_one({"_id": key}, {"$set": {"value": body.value}}, upsert=True)
+    if key == config.USERS_KEY:
+        await sync_people(body.value)
     return {"key": key, "value": body.value}
+
+
+ROLE_GROUP = {"Staff": "staff", "IT agent": "it", "Team leader": "it", "IT manager": "it", "System admin": "admin",
+              "Asset management": "asset", "Auditor": "audit"}
+
+
+async def sync_people(text: str):
+    """Keeps sign-in accounts in step with Product settings > Users and roles."""
+    try:
+        changes = json.loads(text or "{}")
+    except ValueError:
+        return
+    if not isinstance(changes, dict):
+        return
+    for name, u in changes.items():
+        if not isinstance(u, dict):
+            continue
+        if u.get("removed"):
+            await db[config.PEOPLE].delete_one({"_id": name})
+            await db[config.SESSIONS].delete_many({"name": name})
+            continue
+        role = u.get("role")
+        if not role:
+            continue
+        group = ROLE_GROUP.get(role, "staff")
+        fields = {"group": group, "role": "" if role == "Staff" else ("Super admin" if role == "System admin" else role),
+                  "dept": u.get("dept") or ("IT" if group in ("it", "admin", "asset") else "")}
+        if u.get("country"):
+            fields["country"] = u["country"]
+        if await db[config.PEOPLE].find_one({"_id": name}):
+            await db[config.PEOPLE].update_one({"_id": name}, {"$set": fields})
+        else:
+            salt = secrets.token_bytes(16)
+            pw = hashlib.pbkdf2_hmac("sha256", config.TEST_PASSWORD.encode(), salt, 200_000).hex()
+            email = ".".join(name.lower().split()) + "@demo.local"
+            await db[config.PEOPLE].insert_one({"_id": name, "name": name, "email": email, **fields,
+                                                "salt": salt.hex(), "password_hash": pw})
 
 
 @app.delete("/api/settings/{key}", status_code=204)
@@ -290,7 +341,7 @@ async def delete_setting(key: str):
 
 @app.get("/api/auth/accounts")
 async def accounts():
-    groups = {"staff": [], "admin": [], "it": [], "asset": [], "audit": []}
+    groups = {"staff": [], "admin": [], "it": [], "approver": [], "asset": [], "audit": []}
     async for p in db[config.PEOPLE].find({}):
         groups.setdefault(p.get("group", "staff"), []).append(person_out(p))
     return groups
@@ -298,9 +349,16 @@ async def accounts():
 
 @app.post("/api/auth/login")
 async def login(body: LoginIn):
-    person = await db[config.PEOPLE].find_one({"_id": body.name})
-    if not person:
-        raise HTTPException(401, f"There's no account for '{body.name}'")
+    if body.email:
+        person = await db[config.PEOPLE].find_one({"email": body.email.strip().lower()})
+        if not person or not password_ok(person, body.password or ""):
+            raise HTTPException(401, "Wrong email or password. The test password is Demo2026!")
+    elif body.name:
+        person = await db[config.PEOPLE].find_one({"_id": body.name})
+        if not person:
+            raise HTTPException(401, f"There's no account for '{body.name}'")
+    else:
+        raise HTTPException(422, "Send an email and password, or the name of an account")
     token = secrets.token_urlsafe(32)
     await db[config.SESSIONS].insert_one({"_id": token, "name": person["name"], "at": datetime.now(timezone.utc)})
     return {"token": token, "user": person_out(person)}

@@ -1,8 +1,10 @@
+
 <div class="app">
-  <header class="top"><span class="mark"></span><b>PrimaOps</b><span class="sub">In-house prototype with sample data. Nothing here is live.</span><a class="tophome" id="tophome" href="#help">🏠 Home (staff portal)</a><div class="cerow"><a class="cebadge" id="cebadge" href="#cyber-essentials" title="Checks the estate against the Cyber Essentials Requirements for IT Infrastructure v3.3, the standard used for Cyber Essentials and Cyber Essentials Plus">🛡️ Covers every Cyber Essentials Plus requirement</a></div><div class="gs" id="gs"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M16.5 16.5 21 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><input id="gsq" type="search" autocomplete="off" placeholder="Search INC, REQ, ITM, TSK, assets, people  ( / )" aria-label="Search everything"><div id="gsr" hidden></div></div><span class="ptclock agck" aria-label="Current date and time"></span><button class="holtop" data-act="holopen" hidden title="Holiday, sick leave or not in">🌴 Out of office</button><button class="who" data-act="acct" title="Switch account or sign out">Signed in with Entra ID: Priya Shah (agent)</button></header>
+  <header class="top"><button class="mnav" type="button" aria-label="Open the menu" onclick="document.body.classList.toggle('navopen')">☰</button><span class="mark"></span><b>PrimaOps</b><span class="sub">In-house prototype with sample data. Nothing here is live.</span><a class="tophome" id="tophome" href="#help">🏠 Home (staff portal)</a><div class="cerow"><a class="cebadge" id="cebadge" href="#cyber-essentials" title="Checks the estate against the Cyber Essentials Requirements for IT Infrastructure v3.3, the standard used for Cyber Essentials and Cyber Essentials Plus">🛡️ Covers every Cyber Essentials Plus requirement</a></div><div class="gs" id="gs"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M16.5 16.5 21 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><input id="gsq" type="search" autocomplete="off" placeholder="Search INC, REQ, ITM, TSK, assets, people  ( / )" aria-label="Search everything"><div id="gsr" hidden></div></div><span class="ptclock agck" aria-label="Current date and time"></span><button class="holtop" data-act="holopen" hidden title="Holiday, sick leave or not in">🌴 Out of office</button><button class="who" data-act="acct" title="Switch account or sign out">Signed in with Entra ID: Priya Shah (agent)</button></header>
   <nav class="side" id="nav" aria-label="Modules"></nav>
   <main id="main"></main>
 </div>
+<div class="mscrim" onclick="document.body.classList.remove('navopen')"></div>
 <div class="scrim" id="scrim" data-act="close"></div>
 <aside class="drawer" id="drawer" aria-label="Details"></aside>
 <div class="modal" id="modal" hidden><form id="mform"></form></div>
@@ -824,3 +826,4 @@ Add-Content $Log "winget exit code: $code"
 if ($code -eq 0) { Write-Output "$Id updated"; exit 0 }
 Write-Output "winget returned $code. See $Log"; exit 1
 </script>
+

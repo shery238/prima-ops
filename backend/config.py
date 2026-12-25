@@ -15,6 +15,9 @@ CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5
 
 SEED_FILE = BASE / "seed_data.json"
 
+# Every sample account signs in with this password, the same as the preview's sign-in screen.
+TEST_PASSWORD = os.getenv("TEST_PASSWORD", "Demo2026!")
+
 # Record collections: name -> the field that identifies each record.
 ITEMS = {
     "tickets": "id",     # incidents, requests, tasks
@@ -41,10 +44,13 @@ VALUES = [
 PREFIX = "c_"          # MongoDB collection for records is c_<name>
 STATE = "state"        # single values
 SETTINGS = "settings"  # browser settings the UI saves (menu layout, absences, ...)
-PEOPLE = "people"      # accounts you can sign in as
+PEOPLE = "people"      # accounts you can sign in as (password stored as a salted hash)
 SESSIONS = "sessions"  # sign-in tokens
 
 
 def load_seed():
     with open(SEED_FILE, encoding="utf-8") as f:
         return json.load(f)
+
+# Product settings > Users and roles. Saving it also updates the sign-in accounts.
+USERS_KEY = "sd.peopleov.v1"

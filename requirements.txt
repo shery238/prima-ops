@@ -1,0 +1,4 @@
+# Used by Vercel for api/index.py (the login and users backend)
+fastapi==0.115.6
+pymongo==4.9.2
+python-dotenv==1.0.1

@@ -1,5 +1,7 @@
 """Loads seed_data.json into MongoDB. Used by seed.py and POST /api/admin/reset."""
+import hashlib
 import json
+import secrets
 import time
 
 import config
@@ -55,7 +57,12 @@ async def seed(db):
         await db[config.SETTINGS].insert_many(sets)
     counts["settings"] = len(sets)
     await db[config.PEOPLE].delete_many({})
-    await db[config.PEOPLE].insert_many([{"_id": p["name"], **p} for p in data["people"]])
+    people = []
+    for p in data["people"]:
+        salt = secrets.token_bytes(16)
+        pw = hashlib.pbkdf2_hmac("sha256", config.TEST_PASSWORD.encode(), salt, 200_000).hex()
+        people.append({"_id": p["name"], **p, "email": p.get("email", "").lower(), "salt": salt.hex(), "password_hash": pw})
+    await db[config.PEOPLE].insert_many(people)
     counts["people"] = len(data["people"])
     await db[config.SESSIONS].delete_many({})
     return counts

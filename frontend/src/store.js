@@ -10,6 +10,8 @@ import { DEMO_MODE, PO, setToken } from './api'
 import C from './collections.json'
 
 const DROP = new Set(['_t', '_i'])
+// Assets, licences and the licence log are loaded by the screens themselves, just after the first screen is drawn
+const KIT = new Set(['assets', 'lic', 'licLog'])
 
 export function ser(v, depth = 0) {
   if (depth > 60) return null
@@ -109,7 +111,14 @@ export function install(b) {
         } catch (e) { /* ignore */ }
       }
     },
-    'sd.kit.v1': { get: () => JSON.stringify(ser({ a: cur('assets'), l: cur('lic'), ll: (S && S.licLog) || b.state.licLog || [] })), set: () => {} },
+    // Assets and licences load a moment after the first screen, the same as in the preview.
+    // Until then the screens get the records straight from MongoDB.
+    'sd.kit.v1': {
+      get: () => (S && S._kitReady)
+        ? JSON.stringify(ser({ a: cur('assets'), l: cur('lic'), ll: S.licLog || [] }))
+        : JSON.stringify({ a: b.items.assets || [], l: b.items.lic || [], ll: b.state.licLog || [] }),
+      set: () => {}
+    },
     'sd.offices.v1': { get: () => JSON.stringify(ser(cur('offices'))), set: () => {} }
   }
   last.counters = JSON.stringify({ sc: (b.state.counters || {}).sc || 0, rn: (b.state.counters || {}).rn || 0 })
@@ -142,20 +151,18 @@ export function install(b) {
     } : null
   }
 
-  // Signing in as someone in "Pick an account" also signs in to the API.
-  document.addEventListener('click', e => {
-    const t = e.target && e.target.closest ? e.target : null
-    if (!t || DEMO_MODE) return
-    const si = t.closest('[data-act="signinas"]')
-    if (si && si.dataset.u) PO.login(si.dataset.u).then(r => setToken(r.token)).catch(() => {})
-    if (t.closest('[data-act="signout"]')) { PO.logout().catch(() => {}); setToken(null) }
-  }, true)
+  // Signing in on the sign-in screen (email and password, or picking an account) also signs in to the API.
+  // Demo mode has no backend, so the screens handle sign-in on their own.
+  if (!DEMO_MODE) window.PO_AUTH = {
+    login: name => PO.login(name).then(r => setToken(r.token)).catch(() => {}),
+    logout: () => { PO.logout().catch(() => {}); setToken(null) }
+  }
 }
 
 function hydrate(state) {
   S = state
-  for (const name of Object.keys(C.items)) if (Array.isArray(boot.items[name])) S[name] = rev(boot.items[name])
-  for (const k of C.values) if (k !== 'counters' && boot.state[k] !== undefined) S[k] = rev(boot.state[k])
+  for (const name of Object.keys(C.items)) if (!KIT.has(name) && Array.isArray(boot.items[name])) S[name] = rev(boot.items[name])
+  for (const k of C.values) if (k !== 'counters' && !KIT.has(k) && boot.state[k] !== undefined) S[k] = rev(boot.state[k])
   if (boot.me && S.help) S.help.user = boot.me.name
   // Start from what MongoDB has, so only real changes are sent.
   for (const [name, key] of Object.entries(C.items)) {
@@ -176,7 +183,7 @@ async function flush() {
   try {
     for (const [name, key] of Object.entries(C.items)) {
       const arr = S[name]
-      if (!Array.isArray(arr)) continue
+      if (!Array.isArray(arr) || (KIT.has(name) && !S._kitReady)) continue
       const now = new Map()
       const objs = {}
       const ids = []
@@ -212,7 +219,7 @@ async function flush() {
       }
     }
     for (const k of C.values) {
-      if (k === 'counters' || S[k] === undefined) continue
+      if (k === 'counters' || S[k] === undefined || (KIT.has(k) && !S._kitReady)) continue
       const j = JSON.stringify(ser(S[k]))
       if (j === last.values[k]) continue
       try {

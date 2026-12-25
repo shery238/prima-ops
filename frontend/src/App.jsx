@@ -6,8 +6,10 @@ import bodyHtml from './legacy/body.html?raw'
 import script1 from './legacy/script1.js?raw'
 import script2 from './legacy/script2.js?raw'
 import script3 from './legacy/script3.js?raw'
+import script4 from './legacy/script4.js?raw'
 
-const SCRIPTS = [script1, script2, script3]
+const SCRIPTS = [script1, script2, script3, script4]
+const GATED = import.meta.env.VITE_AUTH === 'true'
 
 function runScreens() {
   if (window.__poStarted) return
@@ -33,7 +35,13 @@ export default function App() {
   }
 
   useEffect(load, [])
-  useEffect(() => { if (status === 'ready' && host.current) runScreens() }, [status])
+  useEffect(() => {
+    if (status !== 'ready' || !host.current) return
+    window.PO_GATED = GATED
+    runScreens()
+    // Behind the sign-in (src/portal), the demo opens on "pick an account".
+    if (GATED) window.showSignin()
+  }, [status])
 
   if (status === 'loading') {
     return <div className="po-boot"><div className="box"><h1>PrimaOps</h1><p>Loading the service desk…</p></div></div>

@@ -1,0 +1,1 @@
+document.addEventListener('click',e=>{if(document.body.classList.contains('navopen')&&e.target.closest('#nav a[href]')&&!e.target.closest('.fold'))setTimeout(()=>document.body.classList.remove('navopen'),60)},true);addEventListener('hashchange',()=>document.body.classList.remove('navopen'));
