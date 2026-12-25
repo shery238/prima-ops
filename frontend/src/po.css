@@ -36,7 +36,7 @@
 .po-scroll{overflow-x:auto}
 .po-portal table{width:100%;border-collapse:collapse}
 .po-portal th,.po-portal td{text-align:left;padding:9px 8px;border-bottom:1px solid #e5e8f0;white-space:nowrap}
-.po-portal td.acts{display:flex;gap:6px}
+.po-portal td.acts .po-btn{margin-right:6px}
 .po-tag{font-size:12px;font-weight:700;padding:3px 9px;border-radius:99px;background:#fdecea;color:#b42318}
 .po-tag.on{background:#e5f5ec;color:#1d7a4a}
 .po-account{position:fixed;left:14px;bottom:54px;z-index:99998;display:flex;gap:6px}
